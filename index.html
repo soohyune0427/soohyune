@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>테트리스</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: 'Arial', sans-serif;
+    color: #eee;
+  }
+  #game-container {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+  }
+  canvas {
+    border: 2px solid #e94560;
+    box-shadow: 0 0 20px #e94560aa;
+  }
+  #side-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 130px;
+  }
+  .panel-box {
+    background: #16213e;
+    border: 1px solid #0f3460;
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .panel-box h3 {
+    color: #e94560;
+    font-size: 13px;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  .panel-box p {
+    font-size: 22px;
+    font-weight: bold;
+    color: #fff;
+  }
+  #next-canvas {
+    display: block;
+    margin: 0 auto;
+    border: none;
+    box-shadow: none;
+  }
+  #keys {
+    font-size: 11px;
+    line-height: 1.8;
+    color: #aaa;
+  }
+  #keys span { color: #e94560; font-weight: bold; }
+  #start-btn {
+    background: #e94560;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 10px 0;
+    width: 100%;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    letter-spacing: 1px;
+    transition: background 0.2s;
+  }
+  #start-btn:hover { background: #c73652; }
+  #overlay {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    text-align: center;
+    pointer-events: none;
+  }
+  #overlay h2 { font-size: 28px; color: #e94560; margin-bottom: 8px; }
+  #overlay p  { font-size: 14px; color: #ccc; }
+  #canvas-wrap { position: relative; display: inline-block; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="canvas-wrap">
+    <canvas id="board" width="300" height="600"></canvas>
+    <div id="overlay">
+      <h2>테트리스</h2>
+      <p>시작 버튼을 눌러주세요</p>
+    </div>
+  </div>
+  <div id="side-panel">
+    <div class="panel-box">
+      <h3>점수</h3>
+      <p id="score">0</p>
+    </div>
+    <div class="panel-box">
+      <h3>레벨</h3>
+      <p id="level">1</p>
+    </div>
+    <div class="panel-box">
+      <h3>라인</h3>
+      <p id="lines">0</p>
+    </div>
+    <div class="panel-box">
+      <h3>다음</h3>
+      <canvas id="next-canvas" width="100" height="100"></canvas>
+    </div>
+    <button id="start-btn">시작</button>
+    <div class="panel-box" id="keys">
+      <h3>조작키</h3>
+      <span>←→</span> 이동<br>
+      <span>↑</span> 회전<br>
+      <span>↓</span> 빠르게<br>
+      <span>Space</span> 즉시낙하<br>
+      <span>P</span> 일시정지
+    </div>
+  </div>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, BLOCK = 30;
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const nextCanvas = document.getElementById('next-canvas');
+const nCtx = nextCanvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+
+const COLORS = [
+  null,
+  '#00f5ff', // I - cyan
+  '#ffd700', // O - yellow
+  '#a020f0', // T - purple
+  '#00c800', // S - green
+  '#ff2020', // Z - red
+  '#0040ff', // J - blue
+  '#ff8c00', // L - orange
+];
+
+const PIECES = [
+  null,
+  [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]], // I
+  [[2,2],[2,2]],                               // O
+  [[0,3,0],[3,3,3],[0,0,0]],                   // T
+  [[0,4,4],[4,4,0],[0,0,0]],                   // S
+  [[5,5,0],[0,5,5],[0,0,0]],                   // Z
+  [[6,0,0],[6,6,6],[0,0,0]],                   // J
+  [[0,0,7],[7,7,7],[0,0,0]],                   // L
+];
+
+let board, piece, nextPiece, score, level, lines, gameRunning, paused, animId, dropInterval, lastTime, dropCounter;
+
+function newBoard() {
+  return Array.from({length: ROWS}, () => Array(COLS).fill(0));
+}
+
+function randomPiece() {
+  const id = Math.floor(Math.random() * 7) + 1;
+  const matrix = PIECES[id].map(r => [...r]);
+  const col = Math.floor(COLS / 2) - Math.floor(matrix[0].length / 2);
+  return { matrix, pos: {x: col, y: 0}, id };
+}
+
+function rotate(matrix) {
+  const N = matrix.length;
+  const M = matrix[0].length;
+  const result = Array.from({length: M}, () => Array(N).fill(0));
+  for (let r = 0; r < N; r++)
+    for (let c = 0; c < M; c++)
+      result[c][N - 1 - r] = matrix[r][c];
+  return result;
+}
+
+function collide(b, p) {
+  for (let r = 0; r < p.matrix.length; r++)
+    for (let c = 0; c < p.matrix[r].length; c++)
+      if (p.matrix[r][c] && (
+        p.pos.y + r >= ROWS ||
+        p.pos.x + c < 0 ||
+        p.pos.x + c >= COLS ||
+        b[p.pos.y + r][p.pos.x + c]
+      )) return true;
+  return false;
+}
+
+function merge(b, p) {
+  p.matrix.forEach((row, r) =>
+    row.forEach((val, c) => { if (val) b[p.pos.y + r][p.pos.x + c] = val; })
+  );
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; ) {
+    if (board[r].every(c => c !== 0)) {
+      board.splice(r, 1);
+      board.unshift(Array(COLS).fill(0));
+      cleared++;
+    } else r--;
+  }
+  if (cleared) {
+    const pts = [0, 100, 300, 500, 800][cleared] * level;
+    score += pts;
+    lines += cleared;
+    level = Math.floor(lines / 10) + 1;
+    dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+    document.getElementById('score').textContent = score;
+    document.getElementById('level').textContent = level;
+    document.getElementById('lines').textContent = lines;
+  }
+}
+
+function drawBlock(context, x, y, color, size = BLOCK) {
+  context.fillStyle = color;
+  context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+  context.fillStyle = 'rgba(255,255,255,0.15)';
+  context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
+  context.fillStyle = 'rgba(0,0,0,0.2)';
+  context.fillRect(x * size + 1, y * size + size - 5, size - 2, 4);
+}
+
+function drawBoard() {
+  ctx.fillStyle = '#0d0d1a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 1;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      ctx.strokeRect(c * BLOCK, r * BLOCK, BLOCK, BLOCK);
+      if (board[r][c]) drawBlock(ctx, c, r, COLORS[board[r][c]]);
+    }
+  }
+}
+
+function ghostY() {
+  let gy = piece.pos.y;
+  while (!collide(board, {...piece, pos: {x: piece.pos.x, y: gy + 1}})) gy++;
+  return gy;
+}
+
+function drawPiece() {
+  // ghost
+  const gy = ghostY();
+  piece.matrix.forEach((row, r) =>
+    row.forEach((val, c) => {
+      if (val) {
+        ctx.fillStyle = 'rgba(255,255,255,0.1)';
+        ctx.fillRect((piece.pos.x + c) * BLOCK + 1, (gy + r) * BLOCK + 1, BLOCK - 2, BLOCK - 2);
+      }
+    })
+  );
+  // actual
+  piece.matrix.forEach((row, r) =>
+    row.forEach((val, c) => {
+      if (val) drawBlock(ctx, piece.pos.x + c, piece.pos.y + r, COLORS[val]);
+    })
+  );
+}
+
+function drawNext() {
+  nCtx.fillStyle = '#16213e';
+  nCtx.fillRect(0, 0, 100, 100);
+  const s = 20;
+  const m = nextPiece.matrix;
+  const ox = Math.floor((5 - m[0].length) / 2);
+  const oy = Math.floor((5 - m.length) / 2);
+  m.forEach((row, r) =>
+    row.forEach((val, c) => {
+      if (val) {
+        nCtx.fillStyle = COLORS[val];
+        nCtx.fillRect((ox + c) * s + 1, (oy + r) * s + 1, s - 2, s - 2);
+        nCtx.fillStyle = 'rgba(255,255,255,0.15)';
+        nCtx.fillRect((ox + c) * s + 1, (oy + r) * s + 1, s - 2, 3);
+      }
+    })
+  );
+}
+
+function drop() {
+  piece.pos.y++;
+  if (collide(board, piece)) {
+    piece.pos.y--;
+    merge(board, piece);
+    clearLines();
+    piece = nextPiece;
+    nextPiece = randomPiece();
+    drawNext();
+    if (collide(board, piece)) {
+      gameOver();
+      return;
+    }
+  }
+}
+
+function hardDrop() {
+  piece.pos.y = ghostY();
+  drop();
+  dropCounter = 0;
+}
+
+function move(dir) {
+  piece.pos.x += dir;
+  if (collide(board, piece)) piece.pos.x -= dir;
+}
+
+function rotatePiece() {
+  const orig = piece.matrix;
+  piece.matrix = rotate(piece.matrix);
+  // wall kick
+  let offset = 1;
+  while (collide(board, piece)) {
+    piece.pos.x += offset;
+    offset = -(offset + (offset > 0 ? 1 : -1));
+    if (Math.abs(offset) > piece.matrix[0].length) {
+      piece.matrix = orig;
+      return;
+    }
+  }
+}
+
+function gameLoop(time = 0) {
+  const delta = time - lastTime;
+  lastTime = time;
+  dropCounter += delta;
+  if (dropCounter >= dropInterval) { drop(); dropCounter = 0; }
+  drawBoard();
+  drawPiece();
+  if (gameRunning && !paused) animId = requestAnimationFrame(gameLoop);
+}
+
+function startGame() {
+  board = newBoard();
+  score = 0; level = 1; lines = 0;
+  dropInterval = 1000; dropCounter = 0; lastTime = 0;
+  document.getElementById('score').textContent = 0;
+  document.getElementById('level').textContent = 1;
+  document.getElementById('lines').textContent = 0;
+  piece = randomPiece();
+  nextPiece = randomPiece();
+  drawNext();
+  gameRunning = true; paused = false;
+  overlay.style.display = 'none';
+  document.getElementById('start-btn').textContent = '재시작';
+  cancelAnimationFrame(animId);
+  animId = requestAnimationFrame(gameLoop);
+}
+
+function gameOver() {
+  gameRunning = false;
+  overlay.style.display = 'flex';
+  overlay.innerHTML = `<h2>게임 오버</h2><p>점수: ${score}</p>`;
+  document.getElementById('start-btn').textContent = '다시하기';
+}
+
+document.getElementById('start-btn').addEventListener('click', startGame);
+
+document.addEventListener('keydown', e => {
+  if (!gameRunning) return;
+  if (e.key === 'p' || e.key === 'P') {
+    paused = !paused;
+    if (!paused) { lastTime = performance.now(); animId = requestAnimationFrame(gameLoop); }
+    return;
+  }
+  if (paused) return;
+  switch(e.key) {
+    case 'ArrowLeft':  move(-1); break;
+    case 'ArrowRight': move(1);  break;
+    case 'ArrowDown':  drop(); dropCounter = 0; break;
+    case 'ArrowUp':    rotatePiece(); break;
+    case ' ':          e.preventDefault(); hardDrop(); break;
+  }
+});
+
+// initial render
+ctx.fillStyle = '#0d0d1a';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+</script>
+</body>
+</html>
